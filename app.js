@@ -4,6 +4,7 @@ const supabaseClient = window.supabase.createClient(config.SUPABASE_URL, config.
 let employee = null;
 let ownerInfo = null;
 let branch = null;
+let branchEmployees = [];
 let packages = [];
 let customers = [];
 let transactions = [];
@@ -212,9 +213,23 @@ async function loadEmployeeSession(user) {
   $("login-screen").classList.add("hidden");
   $("app").classList.remove("hidden");
 
-  await Promise.all([loadPackages(), loadCustomers()]);
+  await Promise.all([loadPackages(), loadCustomers(), loadBranchEmployees()]);
   await loadTransactions();
   setupEmployeeRealtime();
+}
+
+async function loadBranchEmployees() {
+  const { data, error } = await supabaseClient
+    .from("employees")
+    .select("id, name, is_active")
+    .eq("branch_id", employee.branch_id)
+    .eq("is_active", true)
+    .order("name");
+  if (error) {
+    branchEmployees = employee ? [{ id: employee.id, name: employee.name, is_active: true }] : [];
+    return;
+  }
+  branchEmployees = (data && data.length) ? data : (employee ? [{ id: employee.id, name: employee.name, is_active: true }] : []);
 }
 
 function setupEmployeeRealtime() {
@@ -262,6 +277,9 @@ function setupEmployeeRealtime() {
     })
     .on("postgres_changes", { event: "*", schema: "public", table: "transactions", filter: `branch_id=eq.${employee.branch_id}` }, () => {
       scheduleRefresh("transactions", loadTransactions);
+    })
+    .on("postgres_changes", { event: "*", schema: "public", table: "employees", filter: `branch_id=eq.${employee.branch_id}` }, () => {
+      scheduleRefresh("branch-employees", loadBranchEmployees);
     })
     .subscribe();
 }
@@ -733,34 +751,69 @@ async function confirmAdvanceStatus(button) {
 
   const customerName = tx.customers?.name || "pelanggan";
   const packageName = tx.packages?.name || "paket";
+  const completedStatus = tx.status;
   const willFinish = statuses[statuses.length - 1] === nextStatus;
 
   const confirmed = await showConfirm({
     title: "Ubah status laundry?",
-    message: `Ubah status laundry ${customerName} (${packageName}) dari "${tx.status}" menjadi "${nextStatus}"?`,
+    message: `Ubah status laundry ${customerName} (${packageName}) dari "${completedStatus}" menjadi "${nextStatus}"?`,
     confirmText: `Ya, ${nextStatus}`,
     danger: false
   });
   if (!confirmed) return;
 
-  button.disabled = true;
-  try {
-    const payload = { status: nextStatus };
-    if (willFinish) payload.completed_at = new Date().toISOString();
-    const { error } = await supabaseClient
-      .from("transactions")
-      .update(payload)
-      .eq("id", tx.id)
-      .eq("branch_id", employee.branch_id);
-    if (error) {
-      $("laundry-error").textContent = error.message;
-      return;
-    }
-    await loadTransactions();
-    showToast(`Status diubah menjadi "${nextStatus}".`);
-  } finally {
-    if (document.body.contains(button)) button.disabled = false;
+  if (!branchEmployees.length) {
+    await loadBranchEmployees();
   }
+  const workerOptions = branchEmployees.map((emp) => ({
+    value: emp.id,
+    label: emp.name
+  }));
+
+  openOptionPicker({
+    title: `Siapa yang mengerjakan "${completedStatus}"?`,
+    options: workerOptions,
+    selectedValue: employee?.id || "",
+    emptyHtml: `<p class="picker-empty">Belum ada data karyawan aktif pada cabang ini.</p>`,
+    onSelect: async (workerId) => {
+      const worker = branchEmployees.find((emp) => emp.id === workerId);
+      const workerName = worker?.name || employee?.name || "Karyawan";
+
+      button.disabled = true;
+      try {
+        const { error: logError } = await supabaseClient
+          .from("transaction_status_logs")
+          .insert({
+            owner_id: employee.owner_id,
+            branch_id: employee.branch_id,
+            transaction_id: tx.id,
+            status_name: completedStatus,
+            next_status: nextStatus,
+            employee_id: workerId
+          });
+        if (logError) {
+          $("laundry-error").textContent = logError.message;
+          return;
+        }
+
+        const payload = { status: nextStatus };
+        if (willFinish) payload.completed_at = new Date().toISOString();
+        const { error } = await supabaseClient
+          .from("transactions")
+          .update(payload)
+          .eq("id", tx.id)
+          .eq("branch_id", employee.branch_id);
+        if (error) {
+          $("laundry-error").textContent = error.message;
+          return;
+        }
+        await loadTransactions();
+        showToast(`Status diubah ke "${nextStatus}" (${completedStatus}: ${workerName}).`);
+      } finally {
+        if (document.body.contains(button)) button.disabled = false;
+      }
+    }
+  });
 }
 
 init();
