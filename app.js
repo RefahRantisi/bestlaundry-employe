@@ -2,6 +2,7 @@ const config = window.BESTLAUNDRY_EMPLOYEE_CONFIG;
 const supabaseClient = window.supabase.createClient(config.SUPABASE_URL, config.SUPABASE_ANON_KEY);
 
 let employee = null;
+let ownerInfo = null;
 let branch = null;
 let packages = [];
 let customers = [];
@@ -23,6 +24,19 @@ const $ = (id) => document.getElementById(id);
 const rupiah = (value) => new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(value || 0);
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" }[char]));
 const normalizePhone = (value) => String(value || "").replace(/\D+/g, "");
+const formatWaUrl = (value) => {
+  let digits = normalizePhone(value);
+  if (!digits) return "";
+  if (digits.startsWith("0")) digits = `62${digits.slice(1)}`;
+  else if (!digits.startsWith("62")) digits = `62${digits}`;
+  return `https://wa.me/${digits}`;
+};
+const formatOwnerLabel = (info) => {
+  const firstName = String(info?.first_name || "").trim();
+  if (!firstName) return "pemilik laundry";
+  const prefix = info?.gender === "Laki-laki" ? "Pak" : info?.gender === "Perempuan" ? "Bu" : "";
+  return prefix ? `${prefix} ${firstName}` : firstName;
+};
 const maskPhone = (value) => {
   const digits = normalizePhone(value);
   if (!digits) return "-";
@@ -109,7 +123,7 @@ document.querySelectorAll("[data-go-page]").forEach((btn) => {
   btn.addEventListener("click", () => navigateTo(btn.dataset.goPage));
 });
 
-function openOptionPicker({ title, options, selectedValue, onSelect }) {
+function openOptionPicker({ title, options, selectedValue, onSelect, emptyHtml }) {
   $("option-picker-title").textContent = title;
   const list = $("option-picker-list");
   list.innerHTML = options.map((opt) => {
@@ -123,7 +137,7 @@ function openOptionPicker({ title, options, selectedValue, onSelect }) {
         ${selected ? `<span class="picker-option-check">✓</span>` : ""}
       </button>
     `;
-  }).join("") || `<p class="hint">Belum ada paket tersedia untuk cabang ini.</p>`;
+  }).join("") || (emptyHtml || `<p class="hint">Belum ada paket tersedia untuk cabang ini.</p>`);
 
   list.querySelectorAll("[data-pick-value]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -174,12 +188,12 @@ async function loadEmployeeSession(user) {
   }
 
   employee = data;
-  const { data: branchData } = await supabaseClient
-    .from("branches")
-    .select("*")
-    .eq("id", employee.branch_id)
-    .maybeSingle();
+  const [{ data: branchData }, { data: ownerData }] = await Promise.all([
+    supabaseClient.from("branches").select("*").eq("id", employee.branch_id).maybeSingle(),
+    supabaseClient.from("owners").select("first_name, last_name, phone, gender").eq("id", employee.owner_id).maybeSingle()
+  ]);
   branch = branchData;
+  ownerInfo = ownerData || null;
 
   $("employee-name-display").textContent = employee.name;
   $("employee-branch-display").textContent = branch?.name || "Cabang";
@@ -484,10 +498,18 @@ $("package-picker-trigger").addEventListener("click", () => {
     label: pkg.name,
     sublabel: `${rupiah(pkg.price)} · ${pkg.duration_value} ${pkg.duration_unit === "hours" ? "jam" : "hari"}`
   }));
+  const ownerLabel = escapeHtml(formatOwnerLabel(ownerInfo));
+  const waUrl = formatWaUrl(ownerInfo?.phone);
+  const contactHtml = waUrl
+    ? `<a class="wa-link" href="${escapeHtml(waUrl)}" target="_blank" rel="noopener noreferrer">${ownerLabel}</a>`
+    : `<strong>${ownerLabel}</strong>`;
+  const emptyHtml = `<p class="picker-empty">Paket laundry belum ada, hubungi ${contactHtml}</p>`;
+
   openOptionPicker({
     title: "Pilih paket laundry",
     options,
     selectedValue: $("selected-package-id").value,
+    emptyHtml,
     onSelect: (value) => {
       const pkg = packages.find((p) => p.id === value);
       $("selected-package-id").value = pkg ? pkg.id : "";

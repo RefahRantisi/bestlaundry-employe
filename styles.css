@@ -826,6 +826,25 @@ th {
   color: var(--primary);
 }
 
+.picker-empty {
+  margin: 4px 0;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.wa-link {
+  color: var(--primary);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.wa-link:hover {
+  color: var(--primary-hover);
+}
+
 /* Toast */
 .toast {
   position: fixed;
