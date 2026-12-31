@@ -464,7 +464,7 @@ function updatePricePreview() {
   const pkg = packages.find((p) => p.id === pkgId);
   const unitPrice = pkg ? Number(pkg.price || 0) : 0;
   $("preview-unit-price").textContent = rupiah(unitPrice);
-  $("preview-total-price").textContent = rupiah(unitPrice * count);
+  $("preview-total-price").textContent = rupiah(Math.round(unitPrice * count));
   $("preview-first-status").textContent = pkg && pkg.ordered_statuses.length
     ? `Status awal: ${pkg.ordered_statuses[0]} → ${pkg.ordered_statuses.join(" → ")}`
     : "";
@@ -519,12 +519,13 @@ $("laundry-form").addEventListener("submit", async (event) => {
 
   if (!customerId) return $("laundry-add-error").textContent = "Pilih atau tambah pelanggan terlebih dahulu.";
   if (!packageId) return $("laundry-add-error").textContent = "Pilih paket laundry terlebih dahulu.";
-  if (!Number.isInteger(itemCount) || itemCount < 1) return $("laundry-add-error").textContent = "Jumlah item minimal 1.";
+  if (!Number.isFinite(itemCount) || itemCount <= 0) return $("laundry-add-error").textContent = "Jumlah item/kg harus lebih dari 0.";
 
   const pkg = packages.find((p) => p.id === packageId);
   if (!pkg) return $("laundry-add-error").textContent = "Paket tidak ditemukan.";
   const firstStatus = pkg.ordered_statuses[0] || "Diterima";
-  const totalPrice = Number(pkg.price || 0) * itemCount;
+  const roundedCount = Math.round(itemCount * 100) / 100;
+  const totalPrice = Math.round(Number(pkg.price || 0) * roundedCount);
 
   const button = $("laundry-submit");
   setBusy(button, true, "Menyimpan...");
@@ -535,7 +536,7 @@ $("laundry-form").addEventListener("submit", async (event) => {
       package_id: pkg.id,
       employee_id: employee.id,
       customer_id: customerId,
-      item_count: itemCount,
+      item_count: roundedCount,
       total_price: totalPrice,
       status: firstStatus
     });
