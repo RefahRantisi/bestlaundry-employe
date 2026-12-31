@@ -190,7 +190,7 @@ async function loadEmployeeSession(user) {
 
 function setupEmployeeRealtime() {
   if (!employee || realtimeChannel) return;
-  const branchFilter = `branch_id=eq.${employee.branch_id}`;
+  const ownerFilter = `owner_id=eq.${employee.owner_id}`;
   realtimeChannel = supabaseClient
     .channel(`employee-realtime-${employee.branch_id}`)
     .on("postgres_changes", { event: "UPDATE", schema: "public", table: "employees", filter: `id=eq.${employee.id}` }, async (payload) => {
@@ -214,7 +214,7 @@ function setupEmployeeRealtime() {
         $("topbar-branch").textContent = branch.name ? `Cabang ${branch.name}` : "Karyawan";
       }
     })
-    .on("postgres_changes", { event: "*", schema: "public", table: "packages", filter: branchFilter }, () => {
+    .on("postgres_changes", { event: "*", schema: "public", table: "packages", filter: `branch_id=eq.${employee.branch_id}` }, () => {
       scheduleRefresh("packages", async () => {
         await loadPackages();
         renderTransactions();
@@ -228,10 +228,10 @@ function setupEmployeeRealtime() {
         updatePricePreview();
       });
     })
-    .on("postgres_changes", { event: "*", schema: "public", table: "customers", filter: branchFilter }, () => {
+    .on("postgres_changes", { event: "*", schema: "public", table: "customers", filter: ownerFilter }, () => {
       scheduleRefresh("customers", loadCustomers);
     })
-    .on("postgres_changes", { event: "*", schema: "public", table: "transactions", filter: branchFilter }, () => {
+    .on("postgres_changes", { event: "*", schema: "public", table: "transactions", filter: `branch_id=eq.${employee.branch_id}` }, () => {
       scheduleRefresh("transactions", loadTransactions);
     })
     .subscribe();
@@ -297,7 +297,7 @@ async function loadCustomers() {
   const { data, error } = await supabaseClient
     .from("customers")
     .select("*")
-    .eq("branch_id", employee.branch_id)
+    .eq("owner_id", employee.owner_id)
     .order("created_at", { ascending: false });
   if (error) {
     $("customer-error").textContent = error.message;
