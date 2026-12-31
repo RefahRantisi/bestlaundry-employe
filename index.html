@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BestLaundry Karyawan</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./config.js"></script>
+</head>
+<body>
+  <div id="loading" class="loading">Memuat aplikasi...</div>
+
+  <main id="login-screen" class="login-screen hidden">
+    <section class="login-card">
+      <div class="brand-mark">BL</div>
+      <h1>BestLaundry Karyawan</h1>
+      <p>Masuk menggunakan email dan password akun karyawan yang aktif.</p>
+      <form id="login-form" class="form-grid single-col">
+        <label>Email
+          <input id="login-email" name="email" type="email" required maxlength="120" autocomplete="email" placeholder="nama@email.com">
+        </label>
+        <label>Password
+          <input id="login-password" name="password" type="password" required maxlength="100" autocomplete="current-password" placeholder="Masukkan password">
+        </label>
+        <button id="login-submit" class="button primary full" type="submit">Masuk</button>
+      </form>
+      <p id="login-error" class="error"></p>
+    </section>
+  </main>
+
+  <div id="app" class="app hidden">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark small">BL</span>
+        <span>BestLaundry</span>
+      </div>
+      <nav aria-label="Menu utama">
+        <button class="nav-button active" data-page="laundry">Laundry</button>
+        <button class="nav-button" data-page="customers">Pelanggan</button>
+      </nav>
+      <div class="sidebar-footer">
+        <div id="employee-meta" class="sidebar-meta">
+          <strong id="employee-name-display"></strong>
+          <span id="employee-branch-display"></span>
+        </div>
+        <button id="logout" class="button ghost sidebar-logout" type="button">Keluar</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-title">
+          <p id="topbar-branch" class="eyebrow">Karyawan</p>
+          <h2 id="page-title">Daftar Laundry</h2>
+        </div>
+        <button id="mobile-logout" class="button secondary compact mobile-logout" type="button">Keluar</button>
+      </header>
+
+      <section id="page-laundry" class="page">
+        <article class="card">
+          <div class="card-heading">
+            <div class="filter-tabs" role="tablist" aria-label="Filter status laundry">
+              <button type="button" class="filter-tab active" data-tx-filter="active">Berjalan</button>
+              <button type="button" class="filter-tab" data-tx-filter="done">Selesai</button>
+              <button type="button" class="filter-tab" data-tx-filter="all">Semua</button>
+            </div>
+            <button id="open-laundry-add" type="button" class="button primary compact">Tambah laundry</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Pelanggan</th>
+                  <th>Paket</th>
+                  <th>Jumlah</th>
+                  <th>Total</th>
+                  <th>Status</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="transaction-list"></tbody>
+            </table>
+          </div>
+          <p id="laundry-error" class="error"></p>
+        </article>
+      </section>
+
+      <section id="page-laundry-add" class="page hidden">
+        <div class="page-back">
+          <button type="button" class="button ghost compact" data-go-page="laundry">← Kembali ke Daftar laundry</button>
+        </div>
+        <article class="card">
+          <h3>Tambah laundry masuk</h3>
+          <p class="card-subtitle">Cari pelanggan berdasarkan nama atau 4 digit terakhir nomor telepon/WA.</p>
+          <form id="laundry-form" class="form-grid">
+            <div class="form-span-full field-stack">
+              <label for="customer-search">Pelanggan</label>
+              <input type="hidden" id="selected-customer-id" name="customer_id">
+              <div id="selected-customer-box" class="selected-customer hidden">
+                <div>
+                  <strong id="selected-customer-name"></strong>
+                  <span id="selected-customer-phone"></span>
+                </div>
+                <button id="clear-selected-customer" type="button" class="button ghost compact">Ganti</button>
+              </div>
+              <div id="customer-search-wrap" class="customer-search-wrap">
+                <input id="customer-search" type="text" autocomplete="off" placeholder="Ketik nama atau 4 digit terakhir no. HP/WA...">
+                <div id="customer-search-results" class="search-results hidden"></div>
+              </div>
+            </div>
+
+            <label>Paket laundry
+              <input type="hidden" id="selected-package-id" name="package_id">
+              <button type="button" id="package-picker-trigger" class="select-trigger placeholder">Pilih paket laundry</button>
+            </label>
+
+            <label>Jumlah (kg / pcs)
+              <input id="item-count" name="item_count" type="number" min="1" step="1" value="1" required>
+            </label>
+
+            <div class="form-span-full price-preview">
+              <div class="price-row">
+                <span>Harga satuan</span>
+                <span id="preview-unit-price">Rp 0</span>
+              </div>
+              <div class="price-row total">
+                <span>Total harga</span>
+                <strong id="preview-total-price">Rp 0</strong>
+              </div>
+              <p id="preview-first-status" class="hint"></p>
+            </div>
+
+            <div class="form-actions">
+              <button id="laundry-submit" class="button primary" type="submit">Simpan laundry</button>
+              <button type="button" class="button secondary" data-go-page="laundry">Batal</button>
+            </div>
+          </form>
+          <p id="laundry-add-error" class="error"></p>
+        </article>
+      </section>
+
+      <section id="page-customers" class="page hidden">
+        <article class="card">
+          <div class="card-heading">
+            <h3>Daftar pelanggan</h3>
+            <button id="open-customer-modal" type="button" class="button primary compact">Tambah pelanggan</button>
+          </div>
+          <div class="search-bar">
+            <input id="customer-list-search" type="text" placeholder="Cari nama atau no. telp/WA...">
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Nama</th><th>No. Telp / WA</th></tr>
+              </thead>
+              <tbody id="customer-list"></tbody>
+            </table>
+          </div>
+          <p id="customer-error" class="error"></p>
+        </article>
+      </section>
+    </main>
+  </div>
+
+  <!-- Custom Customer Add Modal -->
+  <div id="customer-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="customer-modal-title">
+    <section class="modal-card picker-modal-card">
+      <div class="picker-header">
+        <h3 id="customer-modal-title">Tambah pelanggan baru</h3>
+        <button id="customer-modal-close" class="picker-close" type="button" aria-label="Tutup">×</button>
+      </div>
+      <form id="customer-form" class="form-grid single-col">
+        <label>Nama pelanggan
+          <input id="new-customer-name" name="name" required maxlength="80" placeholder="Contoh: Siti Aminah">
+        </label>
+        <label>No. Telp / WA
+          <input id="new-customer-phone" name="phone" type="tel" required maxlength="25" placeholder="Contoh: 081234567890">
+        </label>
+        <p id="customer-modal-error" class="error"></p>
+        <div class="modal-actions">
+          <button id="customer-modal-cancel" class="button secondary" type="button">Batal</button>
+          <button id="customer-submit" class="button primary" type="submit">Simpan</button>
+        </div>
+      </form>
+    </section>
+  </div>
+
+  <!-- Custom Option Picker Modal -->
+  <div id="option-picker-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="option-picker-title">
+    <section class="modal-card picker-modal-card">
+      <div class="picker-header">
+        <h3 id="option-picker-title">Pilih</h3>
+        <button id="option-picker-close" class="picker-close" type="button" aria-label="Tutup">×</button>
+      </div>
+      <div id="option-picker-list" class="picker-list"></div>
+    </section>
+  </div>
+
+  <!-- Custom Confirm Modal -->
+  <div id="confirm-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+    <section class="modal-card">
+      <h3 id="confirm-modal-title">Konfirmasi</h3>
+      <p id="confirm-modal-message"></p>
+      <div class="modal-actions">
+        <button id="confirm-cancel" class="button secondary" type="button">Batal</button>
+        <button id="confirm-ok" class="button primary" type="button">Ya, lanjutkan</button>
+      </div>
+    </section>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
