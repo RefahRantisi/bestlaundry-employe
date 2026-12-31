@@ -11,6 +11,8 @@ let txFilter = "active";
 let toastTimer = null;
 let customerModalCallback = null;
 let realtimeChannel = null;
+let failedLoginAttempts = 0;
+let lastFailedEmail = "";
 const refreshTimers = {};
 
 function scheduleRefresh(key, fn, delay = 200) {
@@ -36,6 +38,13 @@ const formatOwnerLabel = (info) => {
   if (!firstName) return "pemilik laundry";
   const prefix = info?.gender === "Laki-laki" ? "Pak" : info?.gender === "Perempuan" ? "Bu" : "";
   return prefix ? `${prefix} ${firstName}` : firstName;
+};
+const getTimeGreeting = () => {
+  const hour = new Date().getHours();
+  if (hour >= 4 && hour < 11) return "Selamat pagi";
+  if (hour >= 11 && hour < 15) return "Selamat siang";
+  if (hour >= 15 && hour < 18) return "Selamat sore";
+  return "Selamat malam";
 };
 const maskPhone = (value) => {
   const digits = normalizePhone(value);
@@ -257,6 +266,54 @@ function setupEmployeeRealtime() {
     .subscribe();
 }
 
+async function showForgotPasswordModal(email) {
+  let contact = null;
+  try {
+    const { data, error } = await supabaseClient.rpc("get_owner_contact_for_employee_email", { p_email: email });
+    if (!error && Array.isArray(data) && data.length) {
+      contact = data[0];
+    }
+  } catch {
+    contact = null;
+  }
+
+  const ownerInfoObj = contact
+    ? { first_name: contact.owner_first_name, gender: contact.owner_gender, phone: contact.owner_phone }
+    : null;
+  const ownerLabel = formatOwnerLabel(ownerInfoObj);
+  const employeeName = String(contact?.employee_name || "").trim() || email;
+  const waBase = formatWaUrl(contact?.owner_phone);
+
+  $("forgot-password-message").textContent = `Password salah sebanyak 3 kali, hubungi ${ownerLabel}.`;
+
+  const contactLink = $("forgot-password-contact");
+  if (waBase) {
+    const greeting = getTimeGreeting();
+    const message = `${greeting} ${ownerLabel}, mohon maaf mengganggu waktunya. Saya atas nama ${employeeName} lupa password akun saya untuk masuk ke aplikasi BestLaundry. Mohon bantuannya untuk mengirimkan atau mereset password saya. Terima kasih.`;
+    contactLink.href = `${waBase}?text=${encodeURIComponent(message)}`;
+    contactLink.classList.remove("hidden");
+  } else {
+    contactLink.href = "#";
+    contactLink.classList.add("hidden");
+  }
+
+  $("forgot-password-modal").classList.remove("hidden");
+}
+
+function closeForgotPasswordModal() {
+  $("forgot-password-modal").classList.add("hidden");
+  $("login-password").value = "";
+  $("login-password").focus();
+}
+
+$("forgot-password-retry").addEventListener("click", closeForgotPasswordModal);
+$("forgot-password-contact").addEventListener("click", () => {
+  $("forgot-password-modal").classList.add("hidden");
+});
+$("forgot-password-modal").addEventListener("click", (event) => {
+  if (event.target === $("forgot-password-modal")) closeForgotPasswordModal();
+});
+
 $("login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   $("login-error").textContent = "";
@@ -264,15 +321,32 @@ $("login-form").addEventListener("submit", async (event) => {
   const email = $("login-email").value.trim().toLowerCase();
   const password = $("login-password").value;
 
+  if (email !== lastFailedEmail) {
+    lastFailedEmail = email;
+    failedLoginAttempts = 0;
+  }
+
   setBusy(button, true, "Memeriksa...");
   try {
     const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password });
     if (error || !data?.user) {
-      $("login-error").textContent = error?.message === "Invalid login credentials"
-        ? "Email atau password salah."
-        : (error?.message || "Gagal masuk. Periksa email dan password.");
+      const isInvalidCreds = error?.message === "Invalid login credentials";
+      if (isInvalidCreds) {
+        failedLoginAttempts += 1;
+        if (failedLoginAttempts >= 3) {
+          failedLoginAttempts = 0;
+          $("login-error").textContent = "Password salah sebanyak 3 kali.";
+          await showForgotPasswordModal(email);
+          return;
+        }
+        $("login-error").textContent = `Email atau password salah. (Percobaan ${failedLoginAttempts}/3)`;
+      } else {
+        $("login-error").textContent = error?.message || "Gagal masuk. Periksa email dan password.";
+      }
       return;
     }
+    failedLoginAttempts = 0;
+    lastFailedEmail = "";
     await loadEmployeeSession(data.user);
   } finally {
     setBusy(button, false);
