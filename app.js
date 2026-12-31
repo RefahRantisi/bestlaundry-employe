@@ -23,6 +23,12 @@ const $ = (id) => document.getElementById(id);
 const rupiah = (value) => new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(value || 0);
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" }[char]));
 const normalizePhone = (value) => String(value || "").replace(/\D+/g, "");
+const maskPhone = (value) => {
+  const digits = normalizePhone(value);
+  if (!digits) return "-";
+  if (digits.length <= 4) return digits;
+  return `*****${digits.slice(-4)}`;
+};
 
 const PAGE_TITLES = {
   laundry: "Daftar Laundry",
@@ -320,7 +326,7 @@ function renderCustomerList() {
   $("customer-list").innerHTML = filtered.map((c) => `
     <tr>
       <td>${escapeHtml(c.name)}</td>
-      <td>${escapeHtml(c.phone)}</td>
+      <td>${escapeHtml(maskPhone(c.phone))}</td>
     </tr>
   `).join("") || `<tr><td colspan="2" class="empty-cell">${q ? "Pelanggan tidak ditemukan." : "Belum ada pelanggan."}</td></tr>`;
 }
@@ -392,7 +398,7 @@ $("customer-form").addEventListener("submit", async (event) => {
 function selectCustomer(customer) {
   $("selected-customer-id").value = customer.id;
   $("selected-customer-name").textContent = customer.name;
-  $("selected-customer-phone").textContent = customer.phone;
+  $("selected-customer-phone").textContent = maskPhone(customer.phone);
   $("selected-customer-box").classList.remove("hidden");
   $("customer-search-wrap").classList.add("hidden");
   $("customer-search-results").classList.add("hidden");
@@ -432,7 +438,7 @@ $("customer-search").addEventListener("input", () => {
       <button type="button" class="search-result-item" data-select-customer="${c.id}">
         <span class="search-result-info">
           <strong>${escapeHtml(c.name)}</strong>
-          <span>${escapeHtml(c.phone)}</span>
+          <span>${escapeHtml(maskPhone(c.phone))}</span>
         </span>
         <span class="hint">Pilih</span>
       </button>
@@ -593,7 +599,7 @@ function renderTransactions() {
   $("transaction-list").innerHTML = filtered.map((tx) => {
     const { isLast, nextStatus } = getStatusProgress(tx);
     const customerName = tx.customers?.name || "Pelanggan";
-    const customerPhone = tx.customers?.phone || "-";
+    const customerPhone = maskPhone(tx.customers?.phone);
     const packageName = tx.packages?.name || "-";
     const actionHtml = nextStatus
       ? `<button type="button" class="button primary compact" data-advance-tx="${tx.id}">→ ${escapeHtml(nextStatus)}</button>`
