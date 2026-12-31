@@ -9,6 +9,15 @@ let transactions = [];
 let txFilter = "active";
 let toastTimer = null;
 let customerModalCallback = null;
+let realtimeChannel = null;
+const refreshTimers = {};
+
+function scheduleRefresh(key, fn, delay = 200) {
+  clearTimeout(refreshTimers[key]);
+  refreshTimers[key] = setTimeout(() => {
+    Promise.resolve(fn()).catch(() => {});
+  }, delay);
+}
 
 const $ = (id) => document.getElementById(id);
 const rupiah = (value) => new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(value || 0);
@@ -176,6 +185,56 @@ async function loadEmployeeSession(user) {
 
   await Promise.all([loadPackages(), loadCustomers()]);
   await loadTransactions();
+  setupEmployeeRealtime();
+}
+
+function setupEmployeeRealtime() {
+  if (!employee || realtimeChannel) return;
+  const branchFilter = `branch_id=eq.${employee.branch_id}`;
+  realtimeChannel = supabaseClient
+    .channel(`employee-realtime-${employee.branch_id}`)
+    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "employees", filter: `id=eq.${employee.id}` }, async (payload) => {
+      if (payload.new && payload.new.is_active === false) {
+        await supabaseClient.auth.signOut();
+        showLogin("Akun Anda baru saja dinonaktifkan oleh pemilik laundry. Hubungi pemilik untuk mengaktifkan kembali.");
+        return;
+      }
+      if (payload.new?.name) {
+        employee.name = payload.new.name;
+        $("employee-name-display").textContent = employee.name;
+      }
+      if (payload.new?.branch_id && payload.new.branch_id !== employee.branch_id) {
+        location.reload();
+      }
+    })
+    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "branches", filter: `id=eq.${employee.branch_id}` }, (payload) => {
+      if (payload.new) {
+        branch = payload.new;
+        $("employee-branch-display").textContent = branch.name || "Cabang";
+        $("topbar-branch").textContent = branch.name ? `Cabang ${branch.name}` : "Karyawan";
+      }
+    })
+    .on("postgres_changes", { event: "*", schema: "public", table: "packages", filter: branchFilter }, () => {
+      scheduleRefresh("packages", async () => {
+        await loadPackages();
+        renderTransactions();
+        updatePricePreview();
+      });
+    })
+    .on("postgres_changes", { event: "*", schema: "public", table: "package_statuses" }, () => {
+      scheduleRefresh("packages", async () => {
+        await loadPackages();
+        renderTransactions();
+        updatePricePreview();
+      });
+    })
+    .on("postgres_changes", { event: "*", schema: "public", table: "customers", filter: branchFilter }, () => {
+      scheduleRefresh("customers", loadCustomers);
+    })
+    .on("postgres_changes", { event: "*", schema: "public", table: "transactions", filter: branchFilter }, () => {
+      scheduleRefresh("transactions", loadTransactions);
+    })
+    .subscribe();
 }
 
 $("login-form").addEventListener("submit", async (event) => {
