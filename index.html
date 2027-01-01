@@ -14,17 +14,9 @@
   <main id="login-screen" class="login-screen hidden">
     <section class="login-card">
       <div class="brand-mark">BL</div>
-      <h1>BestLaundry Karyawan</h1>
-      <p>Masuk menggunakan email dan password akun karyawan yang aktif.</p>
-      <form id="login-form" class="form-grid single-col">
-        <label>Email
-          <input id="login-email" name="email" type="email" required maxlength="120" autocomplete="email" placeholder="nama@email.com">
-        </label>
-        <label>Password
-          <input id="login-password" name="password" type="password" required maxlength="100" autocomplete="current-password" placeholder="Masukkan password">
-        </label>
-        <button id="login-submit" class="button primary full" type="submit">Masuk</button>
-      </form>
+      <h1>BestLaundry Cabang</h1>
+      <p>Masuk menggunakan Gmail laundry/cabang yang telah didaftarkan oleh pemilik laundry.</p>
+      <button id="google-login" class="button primary full" type="button">Masuk dengan Google</button>
       <p id="login-error" class="error"></p>
     </section>
   </main>
@@ -205,18 +197,6 @@
       <div class="modal-actions">
         <button id="confirm-cancel" class="button secondary" type="button">Batal</button>
         <button id="confirm-ok" class="button primary" type="button">Ya, lanjutkan</button>
-      </div>
-    </section>
-  </div>
-
-  <!-- Custom Forgot Password Modal -->
-  <div id="forgot-password-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="forgot-password-title">
-    <section class="modal-card">
-      <h3 id="forgot-password-title">Password salah 3 kali</h3>
-      <p id="forgot-password-message"></p>
-      <div class="modal-actions">
-        <button id="forgot-password-retry" class="button secondary" type="button">Coba lagi</button>
-        <a id="forgot-password-contact" class="button primary" href="#" target="_blank" rel="noopener noreferrer">Hubungi</a>
       </div>
     </section>
   </div>

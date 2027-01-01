@@ -1,7 +1,7 @@
 const config = window.BESTLAUNDRY_EMPLOYEE_CONFIG;
 const supabaseClient = window.supabase.createClient(config.SUPABASE_URL, config.SUPABASE_ANON_KEY);
 
-let employee = null;
+let currentUser = null;
 let ownerInfo = null;
 let branch = null;
 let branchEmployees = [];
@@ -12,8 +12,6 @@ let txFilter = "active";
 let toastTimer = null;
 let customerModalCallback = null;
 let realtimeChannel = null;
-let failedLoginAttempts = 0;
-let lastFailedEmail = "";
 const refreshTimers = {};
 
 function scheduleRefresh(key, fn, delay = 200) {
@@ -27,6 +25,12 @@ const $ = (id) => document.getElementById(id);
 const rupiah = (value) => new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(value || 0);
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" }[char]));
 const normalizePhone = (value) => String(value || "").replace(/\D+/g, "");
+const maskPhone = (value) => {
+  const digits = normalizePhone(value);
+  if (!digits) return "-";
+  if (digits.length <= 4) return digits;
+  return `*****${digits.slice(-4)}`;
+};
 const formatWaUrl = (value) => {
   let digits = normalizePhone(value);
   if (!digits) return "";
@@ -39,19 +43,6 @@ const formatOwnerLabel = (info) => {
   if (!firstName) return "pemilik laundry";
   const prefix = info?.gender === "Laki-laki" ? "Pak" : info?.gender === "Perempuan" ? "Bu" : "";
   return prefix ? `${prefix} ${firstName}` : firstName;
-};
-const getTimeGreeting = () => {
-  const hour = new Date().getHours();
-  if (hour >= 4 && hour < 11) return "Selamat pagi";
-  if (hour >= 11 && hour < 15) return "Selamat siang";
-  if (hour >= 15 && hour < 18) return "Selamat sore";
-  return "Selamat malam";
-};
-const maskPhone = (value) => {
-  const digits = normalizePhone(value);
-  if (!digits) return "-";
-  if (digits.length <= 4) return digits;
-  return `*****${digits.slice(-4)}`;
 };
 
 const PAGE_TITLES = {
@@ -147,7 +138,7 @@ function openOptionPicker({ title, options, selectedValue, onSelect, emptyHtml }
         ${selected ? `<span class="picker-option-check">✓</span>` : ""}
       </button>
     `;
-  }).join("") || (emptyHtml || `<p class="hint">Belum ada paket tersedia untuk cabang ini.</p>`);
+  }).join("") || (emptyHtml || `<p class="hint">Belum ada pilihan tersedia.</p>`);
 
   list.querySelectorAll("[data-pick-value]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -174,40 +165,56 @@ function showLogin(message = "") {
 async function init() {
   const { data: { session } } = await supabaseClient.auth.getSession();
   if (!session) return showLogin();
-  await loadEmployeeSession(session.user);
+  await loadBranchSession(session.user);
 }
 
-async function loadEmployeeSession(user) {
-  const { data, error } = await supabaseClient
-    .from("employees")
-    .select("*")
+async function loadBranchSession(user) {
+  currentUser = user;
+  const email = String(user.email || "").trim().toLowerCase();
+
+  // Tolak jika Gmail yang dipakai adalah Gmail pemilik laundry
+  const { data: ownerCheck, error: ownerCheckError } = await supabaseClient
+    .from("owners")
+    .select("id")
     .eq("auth_user_id", user.id)
     .maybeSingle();
 
-  if (error) {
+  if (ownerCheckError) {
     await supabaseClient.auth.signOut();
-    return showLogin(`Gagal memuat data akun: ${error.message}`);
+    return showLogin(`Gagal memeriksa akun: ${ownerCheckError.message}`);
   }
-  if (!data) {
+  if (ownerCheck) {
     await supabaseClient.auth.signOut();
-    return showLogin("Akun ini belum terdaftar sebagai karyawan.");
-  }
-  if (!data.is_active) {
-    await supabaseClient.auth.signOut();
-    return showLogin("Akun Anda sedang dinonaktifkan oleh pemilik laundry. Hubungi pemilik untuk mengaktifkan kembali.");
+    return showLogin("Akun Google pemilik tidak dapat digunakan di aplikasi cabang. Silakan masuk menggunakan Gmail laundry/cabang.");
   }
 
-  employee = data;
-  const [{ data: branchData }, { data: ownerData }] = await Promise.all([
-    supabaseClient.from("branches").select("*").eq("id", employee.branch_id).maybeSingle(),
-    supabaseClient.from("owners").select("first_name, last_name, phone, gender").eq("id", employee.owner_id).maybeSingle()
-  ]);
+  // Pastikan Gmail terdaftar pada salah satu cabang
+  const { data: branchData, error: branchError } = await supabaseClient
+    .from("branches")
+    .select("*")
+    .ilike("branch_email", email)
+    .maybeSingle();
+
+  if (branchError) {
+    await supabaseClient.auth.signOut();
+    return showLogin(`Gagal memuat data cabang: ${branchError.message}`);
+  }
+  if (!branchData) {
+    await supabaseClient.auth.signOut();
+    return showLogin(`Akun Google (${email}) belum terdaftar sebagai akun cabang laundry. Hubungi pemilik laundry.`);
+  }
+
   branch = branchData;
+  const { data: ownerData } = await supabaseClient
+    .from("owners")
+    .select("first_name, last_name, phone, gender")
+    .eq("id", branch.owner_id)
+    .maybeSingle();
   ownerInfo = ownerData || null;
 
-  $("employee-name-display").textContent = employee.name;
-  $("employee-branch-display").textContent = branch?.name || "Cabang";
-  $("topbar-branch").textContent = branch ? `Cabang ${branch.name}` : "Karyawan";
+  $("employee-name-display").textContent = branch.laundry_name || "BestLaundry";
+  $("employee-branch-display").textContent = `Cabang ${branch.name}`;
+  $("topbar-branch").textContent = `${branch.laundry_name || "Laundry"} · Cabang ${branch.name}`;
 
   $("loading").classList.add("hidden");
   $("login-screen").classList.add("hidden");
@@ -215,50 +222,44 @@ async function loadEmployeeSession(user) {
 
   await Promise.all([loadPackages(), loadCustomers(), loadBranchEmployees()]);
   await loadTransactions();
-  setupEmployeeRealtime();
+  setupBranchRealtime();
 }
 
 async function loadBranchEmployees() {
   const { data, error } = await supabaseClient
     .from("employees")
     .select("id, name, is_active")
-    .eq("branch_id", employee.branch_id)
+    .eq("branch_id", branch.id)
     .eq("is_active", true)
     .order("name");
   if (error) {
-    branchEmployees = employee ? [{ id: employee.id, name: employee.name, is_active: true }] : [];
+    branchEmployees = [];
     return;
   }
-  branchEmployees = (data && data.length) ? data : (employee ? [{ id: employee.id, name: employee.name, is_active: true }] : []);
+  branchEmployees = data || [];
 }
 
-function setupEmployeeRealtime() {
-  if (!employee || realtimeChannel) return;
-  const ownerFilter = `owner_id=eq.${employee.owner_id}`;
+function setupBranchRealtime() {
+  if (!branch || realtimeChannel) return;
+  const ownerFilter = `owner_id=eq.${branch.owner_id}`;
   realtimeChannel = supabaseClient
-    .channel(`employee-realtime-${employee.branch_id}`)
-    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "employees", filter: `id=eq.${employee.id}` }, async (payload) => {
-      if (payload.new && payload.new.is_active === false) {
-        await supabaseClient.auth.signOut();
-        showLogin("Akun Anda baru saja dinonaktifkan oleh pemilik laundry. Hubungi pemilik untuk mengaktifkan kembali.");
-        return;
-      }
-      if (payload.new?.name) {
-        employee.name = payload.new.name;
-        $("employee-name-display").textContent = employee.name;
-      }
-      if (payload.new?.branch_id && payload.new.branch_id !== employee.branch_id) {
-        location.reload();
-      }
-    })
-    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "branches", filter: `id=eq.${employee.branch_id}` }, (payload) => {
+    .channel(`branch-realtime-${branch.id}`)
+    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "branches", filter: `id=eq.${branch.id}` }, async (payload) => {
       if (payload.new) {
+        const nextEmail = String(payload.new.branch_email || "").trim().toLowerCase();
+        const myEmail = String(currentUser?.email || "").trim().toLowerCase();
+        if (!nextEmail || nextEmail !== myEmail) {
+          await supabaseClient.auth.signOut();
+          showLogin("Akses Gmail untuk cabang ini telah diubah oleh pemilik laundry.");
+          return;
+        }
         branch = payload.new;
-        $("employee-branch-display").textContent = branch.name || "Cabang";
-        $("topbar-branch").textContent = branch.name ? `Cabang ${branch.name}` : "Karyawan";
+        $("employee-name-display").textContent = branch.laundry_name || "BestLaundry";
+        $("employee-branch-display").textContent = `Cabang ${branch.name}`;
+        $("topbar-branch").textContent = `${branch.laundry_name || "Laundry"} · Cabang ${branch.name}`;
       }
     })
-    .on("postgres_changes", { event: "*", schema: "public", table: "packages", filter: `branch_id=eq.${employee.branch_id}` }, () => {
+    .on("postgres_changes", { event: "*", schema: "public", table: "packages", filter: `branch_id=eq.${branch.id}` }, () => {
       scheduleRefresh("packages", async () => {
         await loadPackages();
         renderTransactions();
@@ -275,98 +276,29 @@ function setupEmployeeRealtime() {
     .on("postgres_changes", { event: "*", schema: "public", table: "customers", filter: ownerFilter }, () => {
       scheduleRefresh("customers", loadCustomers);
     })
-    .on("postgres_changes", { event: "*", schema: "public", table: "transactions", filter: `branch_id=eq.${employee.branch_id}` }, () => {
+    .on("postgres_changes", { event: "*", schema: "public", table: "transactions", filter: `branch_id=eq.${branch.id}` }, () => {
       scheduleRefresh("transactions", loadTransactions);
     })
-    .on("postgres_changes", { event: "*", schema: "public", table: "employees", filter: `branch_id=eq.${employee.branch_id}` }, () => {
+    .on("postgres_changes", { event: "*", schema: "public", table: "employees", filter: `branch_id=eq.${branch.id}` }, () => {
       scheduleRefresh("branch-employees", loadBranchEmployees);
+    })
+    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "owners", filter: `id=eq.${branch.owner_id}` }, (payload) => {
+      if (payload.new) ownerInfo = payload.new;
     })
     .subscribe();
 }
 
-async function showForgotPasswordModal(email) {
-  let contact = null;
-  try {
-    const { data, error } = await supabaseClient.rpc("get_owner_contact_for_employee_email", { p_email: email });
-    if (!error && Array.isArray(data) && data.length) {
-      contact = data[0];
-    }
-  } catch {
-    contact = null;
-  }
-
-  const ownerInfoObj = contact
-    ? { first_name: contact.owner_first_name, gender: contact.owner_gender, phone: contact.owner_phone }
-    : null;
-  const ownerLabel = formatOwnerLabel(ownerInfoObj);
-  const employeeName = String(contact?.employee_name || "").trim() || email;
-  const waBase = formatWaUrl(contact?.owner_phone);
-
-  $("forgot-password-message").textContent = `Password salah sebanyak 3 kali, hubungi ${ownerLabel}.`;
-
-  const contactLink = $("forgot-password-contact");
-  if (waBase) {
-    const greeting = getTimeGreeting();
-    const message = `${greeting} ${ownerLabel}, mohon maaf mengganggu waktunya. Saya atas nama ${employeeName} lupa password akun saya untuk masuk ke aplikasi BestLaundry. Mohon bantuannya untuk mengirimkan atau mereset password saya. Terima kasih.`;
-    contactLink.href = `${waBase}?text=${encodeURIComponent(message)}`;
-    contactLink.classList.remove("hidden");
-  } else {
-    contactLink.href = "#";
-    contactLink.classList.add("hidden");
-  }
-
-  $("forgot-password-modal").classList.remove("hidden");
-}
-
-function closeForgotPasswordModal() {
-  $("forgot-password-modal").classList.add("hidden");
-  $("login-password").value = "";
-  $("login-password").focus();
-}
-
-$("forgot-password-retry").addEventListener("click", closeForgotPasswordModal);
-$("forgot-password-contact").addEventListener("click", () => {
-  $("forgot-password-modal").classList.add("hidden");
-});
-$("forgot-password-modal").addEventListener("click", (event) => {
-  if (event.target === $("forgot-password-modal")) closeForgotPasswordModal();
-});
-
-$("login-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
+$("google-login").addEventListener("click", async () => {
   $("login-error").textContent = "";
-  const button = $("login-submit");
-  const email = $("login-email").value.trim().toLowerCase();
-  const password = $("login-password").value;
-
-  if (email !== lastFailedEmail) {
-    lastFailedEmail = email;
-    failedLoginAttempts = 0;
-  }
-
-  setBusy(button, true, "Memeriksa...");
-  try {
-    const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password });
-    if (error || !data?.user) {
-      const isInvalidCreds = error?.message === "Invalid login credentials";
-      if (isInvalidCreds) {
-        failedLoginAttempts += 1;
-        if (failedLoginAttempts >= 3) {
-          failedLoginAttempts = 0;
-          $("login-error").textContent = "Password salah sebanyak 3 kali.";
-          await showForgotPasswordModal(email);
-          return;
-        }
-        $("login-error").textContent = `Email atau password salah. (Percobaan ${failedLoginAttempts}/3)`;
-      } else {
-        $("login-error").textContent = error?.message || "Gagal masuk. Periksa email dan password.";
-      }
-      return;
-    }
-    failedLoginAttempts = 0;
-    lastFailedEmail = "";
-    await loadEmployeeSession(data.user);
-  } finally {
+  const button = $("google-login");
+  setBusy(button, true, "Mengarahkan...");
+  const redirectTo = window.location.origin;
+  const { error } = await supabaseClient.auth.signInWithOAuth({
+    provider: "google",
+    options: { redirectTo }
+  });
+  if (error) {
+    $("login-error").textContent = error.message;
     setBusy(button, false);
   }
 });
@@ -374,7 +306,7 @@ $("login-form").addEventListener("submit", async (event) => {
 async function signOut() {
   const confirmed = await showConfirm({
     title: "Keluar dari akun?",
-    message: "Anda perlu masuk kembali untuk mengelola laundry.",
+    message: "Anda perlu masuk kembali menggunakan Gmail cabang untuk mengelola laundry.",
     confirmText: "Ya, keluar",
     danger: true
   });
@@ -390,7 +322,7 @@ async function loadPackages() {
   const { data, error } = await supabaseClient
     .from("packages")
     .select("*, package_statuses(status_name, sort_order)")
-    .eq("branch_id", employee.branch_id)
+    .eq("branch_id", branch.id)
     .order("name");
   if (error) {
     $("laundry-error").textContent = error.message;
@@ -409,7 +341,7 @@ async function loadCustomers() {
   const { data, error } = await supabaseClient
     .from("customers")
     .select("*")
-    .eq("owner_id", employee.owner_id)
+    .eq("owner_id", branch.owner_id)
     .order("created_at", { ascending: false });
   if (error) {
     $("customer-error").textContent = error.message;
@@ -482,7 +414,7 @@ $("customer-form").addEventListener("submit", async (event) => {
   try {
     const { data, error } = await supabaseClient
       .from("customers")
-      .insert({ owner_id: employee.owner_id, branch_id: employee.branch_id, name, phone })
+      .insert({ owner_id: branch.owner_id, branch_id: branch.id, name, phone })
       .select("*")
       .single();
     if (error) {
@@ -651,10 +583,10 @@ $("laundry-form").addEventListener("submit", async (event) => {
   setBusy(button, true, "Menyimpan...");
   try {
     const { error } = await supabaseClient.from("transactions").insert({
-      owner_id: employee.owner_id,
-      branch_id: employee.branch_id,
+      owner_id: branch.owner_id,
+      branch_id: branch.id,
       package_id: pkg.id,
-      employee_id: employee.id,
+      employee_id: null,
       customer_id: customerId,
       item_count: roundedCount,
       total_price: totalPrice,
@@ -683,7 +615,7 @@ async function loadTransactions() {
   const { data, error } = await supabaseClient
     .from("transactions")
     .select("*, customers(name, phone), packages(id, name, code)")
-    .eq("branch_id", employee.branch_id)
+    .eq("branch_id", branch.id)
     .order("created_at", { ascending: false });
   if (error) {
     $("laundry-error").textContent = error.message;
@@ -773,19 +705,19 @@ async function confirmAdvanceStatus(button) {
   openOptionPicker({
     title: `Siapa yang mengerjakan "${completedStatus}"?`,
     options: workerOptions,
-    selectedValue: employee?.id || "",
-    emptyHtml: `<p class="picker-empty">Belum ada data karyawan aktif pada cabang ini.</p>`,
+    selectedValue: "",
+    emptyHtml: `<p class="picker-empty">Belum ada karyawan aktif pada cabang ini. Tambahkan nama karyawan di aplikasi pemilik.</p>`,
     onSelect: async (workerId) => {
       const worker = branchEmployees.find((emp) => emp.id === workerId);
-      const workerName = worker?.name || employee?.name || "Karyawan";
+      const workerName = worker?.name || "Karyawan";
 
       button.disabled = true;
       try {
         const { error: logError } = await supabaseClient
           .from("transaction_status_logs")
           .insert({
-            owner_id: employee.owner_id,
-            branch_id: employee.branch_id,
+            owner_id: branch.owner_id,
+            branch_id: branch.id,
             transaction_id: tx.id,
             status_name: completedStatus,
             next_status: nextStatus,
@@ -802,7 +734,7 @@ async function confirmAdvanceStatus(button) {
           .from("transactions")
           .update(payload)
           .eq("id", tx.id)
-          .eq("branch_id", employee.branch_id);
+          .eq("branch_id", branch.id);
         if (error) {
           $("laundry-error").textContent = error.message;
           return;
