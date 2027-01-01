@@ -162,6 +162,23 @@ function showLogin(message = "") {
   $("login-error").textContent = message;
 }
 
+async function cleanupRejectedBranchUser() {
+  try {
+    const { data: { session } } = await supabaseClient.auth.getSession();
+    if (!session?.access_token) return;
+    await fetch(`${config.SUPABASE_URL}/functions/v1/cleanup-rejected-branch-user`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${session.access_token}`,
+        apikey: config.SUPABASE_ANON_KEY,
+        "Content-Type": "application/json"
+      }
+    });
+  } catch {
+    // Non-blocking: tetap lanjut signOut dan tampilkan pesan penolakan
+  }
+}
+
 async function init() {
   const { data: { session } } = await supabaseClient.auth.getSession();
   if (!session) return showLogin();
@@ -200,6 +217,7 @@ async function loadBranchSession(user) {
     return showLogin(`Gagal memuat data cabang: ${branchError.message}`);
   }
   if (!branchData) {
+    await cleanupRejectedBranchUser();
     await supabaseClient.auth.signOut();
     return showLogin(`Akun Google (${email}) belum terdaftar sebagai akun cabang laundry. Hubungi pemilik laundry.`);
   }
