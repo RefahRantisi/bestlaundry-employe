@@ -5,6 +5,9 @@ let currentUser = null;
 let ownerInfo = null;
 let branch = null;
 let branchEmployees = [];
+let shifts = [];
+let shiftRotations = [];
+let shiftOverrides = [];
 let packages = [];
 let customers = [];
 let transactions = [];
@@ -238,9 +241,96 @@ async function loadBranchSession(user) {
   $("login-screen").classList.add("hidden");
   $("app").classList.remove("hidden");
 
-  await Promise.all([loadPackages(), loadCustomers(), loadBranchEmployees()]);
+  await Promise.all([loadPackages(), loadCustomers(), loadBranchEmployees(), loadBranchSchedules()]);
   await loadTransactions();
   setupBranchRealtime();
+}
+
+function pad2(n) {
+  return String(n).padStart(2, "0");
+}
+
+function toIsoDate(date) {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+
+function diffDaysIso(fromIso, toIso) {
+  const [fy, fm, fd] = fromIso.split("-").map(Number);
+  const [ty, tm, td] = toIso.split("-").map(Number);
+  return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86400000);
+}
+
+function timeToMinutes(hhmm) {
+  const [h = 0, m = 0] = String(hhmm || "00:00").split(":").map(Number);
+  return h * 60 + m;
+}
+
+async function loadBranchSchedules() {
+  const [shiftsRes, rotRes, ovrRes] = await Promise.all([
+    supabaseClient.from("shifts").select("*").eq("branch_id", branch.id).order("start_time").order("name"),
+    supabaseClient.from("shift_rotations").select("*").eq("branch_id", branch.id).order("step_order"),
+    supabaseClient.from("shift_overrides").select("*").eq("branch_id", branch.id)
+  ]);
+  shifts = shiftsRes.error ? [] : (shiftsRes.data || []);
+  shiftRotations = rotRes.error ? [] : (rotRes.data || []);
+  shiftOverrides = ovrRes.error ? [] : (ovrRes.data || []);
+}
+
+function getScheduledForDate(shift, isoDate) {
+  const override = shiftOverrides.find((o) => o.shift_id === shift.id && o.work_date === isoDate);
+  if (override) {
+    return Array.isArray(override.employee_ids) ? override.employee_ids : [];
+  }
+  const steps = shiftRotations
+    .filter((r) => r.shift_id === shift.id)
+    .sort((a, b) => a.step_order - b.step_order);
+  if (!steps.length) return [];
+  const startIso = shift.cycle_start_date || isoDate;
+  const diff = diffDaysIso(startIso, isoDate);
+  const idx = ((diff % steps.length) + steps.length) % steps.length;
+  return Array.isArray(steps[idx].employee_ids) ? steps[idx].employee_ids : [];
+}
+
+function getCurrentShiftWorkers() {
+  if (!shifts.length) {
+    return { hasShifts: false, activeShifts: [], workers: branchEmployees };
+  }
+  const now = new Date();
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const todayIso = toIsoDate(now);
+
+  const activeShifts = shifts.filter((s) => {
+    const startMin = timeToMinutes(s.start_time);
+    const endMin = timeToMinutes(s.end_time);
+    if (startMin === endMin) return true;
+    if (startMin < endMin) return nowMin >= startMin && nowMin < endMin;
+    // Shift lintas tengah malam (misal 22:00 - 06:00)
+    return nowMin >= startMin || nowMin < endMin;
+  });
+
+  if (!activeShifts.length) {
+    return { hasShifts: true, activeShifts: [], workers: [] };
+  }
+
+  const workerIdSet = new Set();
+  const workerShiftLabel = new Map();
+  activeShifts.forEach((shift) => {
+    const ids = getScheduledForDate(shift, todayIso);
+    ids.forEach((id) => {
+      workerIdSet.add(id);
+      if (!workerShiftLabel.has(id)) workerShiftLabel.set(id, []);
+      workerShiftLabel.get(id).push(`${shift.name} (${shift.start_time}–${shift.end_time})`);
+    });
+  });
+
+  const workers = branchEmployees
+    .filter((emp) => workerIdSet.has(emp.id))
+    .map((emp) => ({
+      ...emp,
+      shiftLabel: (workerShiftLabel.get(emp.id) || []).join(", ")
+    }));
+
+  return { hasShifts: true, activeShifts, workers };
 }
 
 async function loadBranchEmployees() {
@@ -299,6 +389,15 @@ function setupBranchRealtime() {
     })
     .on("postgres_changes", { event: "*", schema: "public", table: "employees", filter: `branch_id=eq.${branch.id}` }, () => {
       scheduleRefresh("branch-employees", loadBranchEmployees);
+    })
+    .on("postgres_changes", { event: "*", schema: "public", table: "shifts", filter: `branch_id=eq.${branch.id}` }, () => {
+      scheduleRefresh("branch-schedules", loadBranchSchedules);
+    })
+    .on("postgres_changes", { event: "*", schema: "public", table: "shift_rotations", filter: `branch_id=eq.${branch.id}` }, () => {
+      scheduleRefresh("branch-schedules", loadBranchSchedules);
+    })
+    .on("postgres_changes", { event: "*", schema: "public", table: "shift_overrides", filter: `branch_id=eq.${branch.id}` }, () => {
+      scheduleRefresh("branch-schedules", loadBranchSchedules);
     })
     .on("postgres_changes", { event: "UPDATE", schema: "public", table: "owners", filter: `id=eq.${branch.owner_id}` }, (payload) => {
       if (payload.new) ownerInfo = payload.new;
@@ -717,16 +816,34 @@ async function confirmAdvanceStatus(button) {
   if (!branchEmployees.length) {
     await loadBranchEmployees();
   }
-  const workerOptions = branchEmployees.map((emp) => ({
+  await loadBranchSchedules();
+
+  const { hasShifts, activeShifts, workers } = getCurrentShiftWorkers();
+  const workerOptions = workers.map((emp) => ({
     value: emp.id,
-    label: emp.name
+    label: emp.name,
+    sublabel: emp.shiftLabel || ""
   }));
+
+  const ownerLabel = escapeHtml(formatOwnerLabel(ownerInfo));
+  const waUrl = formatWaUrl(ownerInfo?.phone);
+  const contactHtml = waUrl
+    ? `<a class="wa-link" href="${escapeHtml(waUrl)}" target="_blank" rel="noopener noreferrer">${ownerLabel}</a>`
+    : `<strong>${ownerLabel}</strong>`;
+
+  let emptyHtml = `<p class="picker-empty">Belum ada karyawan aktif pada cabang ini. Hubungi ${contactHtml}.</p>`;
+  if (hasShifts && !activeShifts.length) {
+    emptyHtml = `<p class="picker-empty">Saat ini di luar jam shift aktif. Hubungi ${contactHtml} untuk mengatur jadwal shift.</p>`;
+  } else if (hasShifts && activeShifts.length && !workers.length) {
+    const activeNames = activeShifts.map((s) => `${escapeHtml(s.name)} (${escapeHtml(s.start_time)}–${escapeHtml(s.end_time)})`).join(", ");
+    emptyHtml = `<p class="picker-empty">Belum ada karyawan dijadwalkan pada shift <strong>${activeNames}</strong> hari ini. Hubungi ${contactHtml}.</p>`;
+  }
 
   openOptionPicker({
     title: `Siapa yang mengerjakan "${completedStatus}"?`,
     options: workerOptions,
     selectedValue: "",
-    emptyHtml: `<p class="picker-empty">Belum ada karyawan aktif pada cabang ini. Tambahkan nama karyawan di aplikasi pemilik.</p>`,
+    emptyHtml,
     onSelect: async (workerId) => {
       const worker = branchEmployees.find((emp) => emp.id === workerId);
       const workerName = worker?.name || "Karyawan";
