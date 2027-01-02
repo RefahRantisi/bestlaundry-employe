@@ -754,12 +754,21 @@ function getStatusProgress(tx) {
 }
 
 function renderTransactions() {
+  const todayIso = toIsoDate(new Date());
   const filtered = transactions.filter((tx) => {
     const { isLast } = getStatusProgress(tx);
     if (txFilter === "active") return !isLast;
-    if (txFilter === "done") return isLast;
+    if (txFilter === "done") {
+      if (!isLast) return false;
+      const doneDate = new Date(tx.completed_at || tx.created_at);
+      return !Number.isNaN(doneDate.getTime()) && toIsoDate(doneDate) === todayIso;
+    }
     return true;
   });
+
+  const emptyText = txFilter === "done"
+    ? "Belum ada laundry selesai hari ini."
+    : "Belum ada data laundry pada filter ini.";
 
   $("transaction-list").innerHTML = filtered.map((tx) => {
     const { isLast, nextStatus } = getStatusProgress(tx);
@@ -786,7 +795,7 @@ function renderTransactions() {
         <td>${actionHtml}</td>
       </tr>
     `;
-  }).join("") || `<tr><td colspan="6" class="empty-cell">Belum ada data laundry pada filter ini.</td></tr>`;
+  }).join("") || `<tr><td colspan="6" class="empty-cell">${emptyText}</td></tr>`;
 
   document.querySelectorAll("[data-advance-tx]").forEach((btn) => {
     btn.addEventListener("click", () => confirmAdvanceStatus(btn));
