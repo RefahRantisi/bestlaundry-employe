@@ -538,7 +538,9 @@ $("package-picker-trigger").addEventListener("click", () => {
   const options = packages.map((pkg) => ({
     value: pkg.id,
     label: pkg.name,
-    sublabel: `${rupiah(pkg.price)} · ${pkg.duration_value} ${pkg.duration_unit === "hours" ? "jam" : "hari"}`
+    sublabel: pkg.is_flat
+      ? `${rupiah(pkg.price)} · Flat`
+      : `${rupiah(pkg.price)} · ${pkg.duration_value} ${pkg.duration_unit === "hours" ? "jam" : "hari"}`
   }));
   const ownerLabel = escapeHtml(formatOwnerLabel(ownerInfo));
   const waUrl = formatWaUrl(ownerInfo?.phone);
